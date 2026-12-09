@@ -12,3 +12,6 @@ android/app/build/
 android/.gradle/
 android/local.properties
 android/app/src/main/assets/index.html
+# Bundled offline voices: downloaded at build time by tools/fetch-models.sh
+android/app/libs/
+android/app/src/main/assets/models/

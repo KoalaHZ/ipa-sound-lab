@@ -1221,7 +1221,7 @@
     // Inside the Android app the WebView often has no voice of its own, so the
     // device's own speech is offered through a bridge.
     try {
-      if (window.AndroidTTS && window.AndroidTTS.speak && window.AndroidTTS.speak(text, rate || 0.85)) return true;
+      if (window.AndroidTTS && window.AndroidTTS.speak && window.AndroidTTS.speak(text, rate || 0.85, accent)) return true;
     } catch (e) {}
     if (!("speechSynthesis" in window)) return false;
     try {
@@ -1235,7 +1235,12 @@
     } catch (e) { return false; }
   }
   function speechNote() {
-    if (window.AndroidTTS && window.AndroidTTS.speak) return "Single sounds are recordings; example words use the device voice.";
+    if (window.AndroidTTS && window.AndroidTTS.speak) {
+      const builtIn = window.AndroidTTS.builtIn && window.AndroidTTS.builtIn();
+      return builtIn
+        ? "Single sounds are recordings; example words use the app's built-in " + (accent === "us" ? "American" : "British") + " voice, offline."
+        : "Single sounds are recordings; example words use the device voice.";
+    }
     if (!("speechSynthesis" in window)) return "This browser has no speech synthesis, so the listening modes will show the word instead.";
     const v = voiceFor(accent);
     if (!v) return "No English voice has loaded yet — tap a cell again in a moment.";

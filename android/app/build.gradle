@@ -1,5 +1,5 @@
 plugins {
-    id "com.android.application" version "9.2.0"
+    id "com.android.application" version "9.4.1"
 }
 
 android {
@@ -8,14 +8,33 @@ android {
 
     defaultConfig {
         applicationId "com.soundlab"
-        minSdk 24
+        minSdk 26
         targetSdk 37
-        versionCode 1
-        versionName "1.0"
+        // Each GitHub Actions build gets a higher number, so a new APK installs over the old one.
+        versionCode((System.getenv("APP_VERSION_CODE") ?: "1").toInteger())
+        versionName(System.getenv("APP_VERSION_NAME") ?: "1.0")
+        // Only 64-bit ARM phones: keeps the bundled voice engine small.
+        ndk { abiFilters 'arm64-v8a' }
+    }
+
+    // Voice models are read straight from the APK; storing them uncompressed makes loading fast.
+    androidResources {
+        noCompress 'onnx'
+    }
+
+    // Fixed signing key: every build is signed the same way, so updates keep your scores.
+    signingConfigs {
+        release {
+            storeFile file("soundlab.keystore")
+            storePassword "soundlab-hz"
+            keyAlias "soundlab"
+            keyPassword "soundlab-hz"
+        }
     }
 
     buildTypes {
         release {
+            signingConfig signingConfigs.release
             minifyEnabled false
         }
     }
@@ -24,4 +43,10 @@ android {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
+}
+
+dependencies {
+    // Bundled offline voices (downloaded by tools/fetch-models.sh)
+    implementation files('libs/sherpa-onnx.aar')
+    implementation "org.jetbrains.kotlin:kotlin-stdlib:2.0.21"
 }

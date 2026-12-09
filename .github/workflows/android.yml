@@ -1,0 +1,67 @@
+name: Build Android APK
+
+# Builds a signed, fully offline APK on every push to main, or by hand from the Actions tab,
+# and publishes it as a GitHub Release so it can be downloaded straight to the phone.
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-apk
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      APP_VERSION_CODE: ${{ github.run_number }}
+      APP_VERSION_NAME: 1.0.${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Copy the page into the app
+        run: |
+          mkdir -p android/app/src/main/assets
+          cp index.html android/app/src/main/assets/index.html
+
+      - name: Download bundled offline voices
+        run: bash tools/fetch-models.sh
+
+      - name: Build signed APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon --stacktrace
+
+      - name: Publish as GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p out
+          cp android/app/build/outputs/apk/release/app-release.apk "out/sound-lab-${APP_VERSION_NAME}.apk"
+          ls -lh out
+          gh release create "apk-${APP_VERSION_NAME}" "out/sound-lab-${APP_VERSION_NAME}.apk" \
+            --title "Sound Lab ${APP_VERSION_NAME}" \
+            --notes "自动构建（提交 ${GITHUB_SHA::7}）。完全离线：音素真人录音 + 内置美音/英音朗读。在手机上点下面的 .apk 下载安装，会覆盖旧版本，成绩保留。" \
+            --target "$GITHUB_SHA" --latest
+
+      - name: Keep only the 3 newest APK releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release list --limit 100 --json tagName,createdAt \
+            --jq '[.[] | select(.tagName | startswith("apk-"))] | sort_by(.createdAt) | reverse | .[3:] | .[].tagName' \
+          | while read -r tag; do gh release delete "$tag" --yes --cleanup-tag; done
