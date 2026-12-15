@@ -10,7 +10,7 @@ android {
         applicationId "com.soundlab"
         minSdk 26
         targetSdk 37
-        // Each GitHub Actions build gets a higher number, so a new APK installs over the old one.
+        // An upgrade also requires a trusted signing certificate or supported rotation.
         versionCode((System.getenv("APP_VERSION_CODE") ?: "1").toInteger())
         versionName(System.getenv("APP_VERSION_NAME") ?: "1.0")
         // Only 64-bit ARM phones: keeps the bundled voice engine small.
@@ -22,19 +22,9 @@ android {
         noCompress 'onnx'
     }
 
-    // Fixed signing key: every build is signed the same way, so updates keep your scores.
-    signingConfigs {
-        release {
-            storeFile file("soundlab.keystore")
-            storePassword "soundlab-hz"
-            keyAlias "soundlab"
-            keyPassword "soundlab-hz"
-        }
-    }
-
+    // Sign only the finished, verified APK on a trusted machine.
     buildTypes {
         release {
-            signingConfig signingConfigs.release
             minifyEnabled false
         }
     }

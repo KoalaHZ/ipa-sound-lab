@@ -1,20 +1,14 @@
-name: Build Android APK
-
-# Builds a signed, fully offline APK on every push to main, or by hand from the Actions tab,
-# and publishes it as a GitHub Release so it can be downloaded straight to the phone.
+name: Android verification
 on:
   push:
-    branches: [main]
-    paths-ignore:
-      - "**.md"
-      - "docs/**"
+    branches: ['codex/android-safety-backup-1215']
   workflow_dispatch:
-
+  pull_request:
+    branches: [main]
 permissions:
-  contents: write
-
+  contents: read
 concurrency:
-  group: android-apk
+  group: android-check-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -26,11 +20,18 @@ jobs:
       APP_VERSION_NAME: 1.0.${{ github.run_number }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "21"
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+      - run: node --test tests/*.test.mjs
 
       - name: Copy the page into the app
         run: |
@@ -40,28 +41,19 @@ jobs:
       - name: Download bundled offline voices
         run: bash tools/fetch-models.sh
 
-      - name: Build signed APK
+      - name: Reject signing material and build unsigned
         working-directory: android
         run: |
+          if git ls-files | grep -Ei '\.(keystore|jks|p12|pk8)$'; then exit 1; fi
           chmod +x gradlew
-          ./gradlew assembleRelease --no-daemon --stacktrace
+          ./gradlew assembleRelease --no-daemon
+          test -s app/build/outputs/apk/release/app-release-unsigned.apk
 
-      - name: Publish as GitHub Release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          mkdir -p out
-          cp android/app/build/outputs/apk/release/app-release.apk "out/sound-lab-${APP_VERSION_NAME}.apk"
-          ls -lh out
-          gh release create "apk-${APP_VERSION_NAME}" "out/sound-lab-${APP_VERSION_NAME}.apk" \
-            --title "Sound Lab ${APP_VERSION_NAME}" \
-            --notes "自动构建（提交 ${GITHUB_SHA::7}）。完全离线：音素真人录音 + 内置美音/英音朗读。在手机上点下面的 .apk 下载安装，会覆盖旧版本，成绩保留。" \
-            --target "$GITHUB_SHA" --latest
-
-      - name: Keep only the 3 newest APK releases
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release list --limit 100 --json tagName,createdAt \
-            --jq '[.[] | select(.tagName | startswith("apk-"))] | sort_by(.createdAt) | reverse | .[3:] | .[].tagName' \
-          | while read -r tag; do gh release delete "$tag" --yes --cleanup-tag; done
+      - name: Save unsigned build for review
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: soundlab-unsigned-${{ github.run_number }}
+          path: android/app/build/outputs/apk/release/app-release-unsigned.apk
+          retention-days: 3
+          if-no-files-found: error

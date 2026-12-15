@@ -15,3 +15,14 @@ android/app/src/main/assets/index.html
 # Bundled offline voices: downloaded at build time by tools/fetch-models.sh
 android/app/libs/
 android/app/src/main/assets/models/
+
+# Keep release keys, signing lineage and local configuration off Git.
+*.jks
+*.keystore
+*.p12
+*.pem
+*.pk8
+*.lineage
+keystore.properties
+signing.properties
+*.idsig

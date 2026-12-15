@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; media-src data:; img-src data:; script-src 'unsafe-inline'; frame-src 'none'; base-uri 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="description" content="Practise the 44 phonemes of English: ear training on single sounds, real recordings, animated mouth shapes, dictation and word lookup.">
 <style>
@@ -376,6 +377,16 @@
     <div class="row"><div class="spacer"></div><button class="btn" id="pairsNext" type="button" hidden>Next →</button></div>
   </section>
 
+  <details class="card" id="fileTools" hidden>
+    <summary>Learning data · 学习记录</summary>
+    <p>Back up scores, sound practice and settings. Save to a private location.</p>
+    <div class="row" style="flex-wrap:wrap">
+      <button type="button" class="btn" id="saveProgress">Export · 导出</button>
+      <button type="button" class="btn" id="loadProgress">Restore · 恢复</button>
+      <button type="button" class="btn" id="undoProgress">Undo · 撤销</button>
+    </div>
+    <p id="fileStatus" role="status"></p>
+  </details>
   <footer class="note">
     In dictation, <b>Keys play</b> sounds each symbol as you press it, and <b>Play what I typed</b>
     reads your answer back, so you can build a word by ear and compare it with what you heard. On a real keyboard, Backspace removes the last sound, Delete clears the box, Enter checks the answer and Space plays the word again.
@@ -605,16 +616,26 @@
   const srcFor = f => AUDIO_DATA[f] || ("audio/" + f);
   let audioEl = null;
   let audioBroken = false;
+  let audioRound = 0, heardRound = -1;
   function playFiles(files, back) {
-    if (!audioEl) audioEl = new Audio();
+    const id = ++audioRound;
+    audioBroken = false;
+    if (audioEl) { audioEl.onended = audioEl.onerror = null; audioEl.pause(); }
+    audioEl = new Audio();
+    const failed = () => {
+      if (audioRound !== id || audioBroken) return;
+      audioBroken = true;
+      heardRound = -1;
+      back();
+    };
     if ("speechSynthesis" in window) speechSynthesis.cancel();
     let i = 0;
-    audioEl.onerror = () => { audioBroken = true; back(); };
-    audioEl.onended = () => { if (i < files.length) step(); };
+    audioEl.onerror = failed;
+    audioEl.onended = () => { if (id !== audioRound) return; if (i < files.length) step(); else heardRound = id; };
     const step = () => {
       audioEl.src = srcFor(files[i++]);
       const pr = audioEl.play();
-      if (pr && pr.catch) pr.catch(() => { audioBroken = true; back(); });
+      if (pr && pr.catch) pr.catch(failed);
     };
     step();
   }
@@ -1142,7 +1163,7 @@
     [/^w/, "w"], [/^z/, "z"]
   ];
   function guessNeutral(word) {
-    let s = word.toLowerCase().replace(/[^a-z]/g, "").replace(/([bcdfgklmnprstvz])/g, "$1");
+    let s = word.toLowerCase().replace(/[^a-z]/g, "").replace(/([bcdfgklmnprstvz])\1/g, "$1");
     let out = "", guard = 0;
     while (s.length && guard++ < 60) {
       let matched = false;
@@ -1619,7 +1640,7 @@
       const tr = document.createElement("span"); tr.className = "tr"; tr.textContent = "/" + ipa + "/";
       const tag = document.createElement("span");
       tag.className = "tag" + (known ? "" : " guess");
-      tag.textContent = (known ? "dictionary · " : "guess · ") + (accent === "us" ? "US" : "UK");
+      tag.textContent = (known ? "dictionary · " : "estimated · check a dictionary · ") + (accent === "us" ? "US" : "UK");
       const play = document.createElement("button");
       play.type = "button"; play.className = "btn"; play.textContent = "▶ Play";
       play.addEventListener("click", () => say(w, 0.8));
@@ -1628,7 +1649,7 @@
       const chips = document.createElement("div");
       chips.className = "chips";
       tokenize(stripMarks(ipa)).forEach(t => {
-        const known2 = !!SOUND[t];
+        const known2 = known && !!SOUND[t];
         const c = document.createElement("button");
         c.type = "button";
         c.className = "chip" + (known2 ? "" : " flat");
@@ -1872,6 +1893,7 @@
     // recorded as what it actually was.
     ears.qctx = (want === "word" && word) ? "word" : "alone";
     const target = cand.t, opts = cand.opts;
+    ears.round = -1;
     ears.target = target;
     ears.answered = false;
     ears.picked = null;
@@ -1914,7 +1936,7 @@
     if (ears.qctx === "word" && ears.word) { say(ears.word.w, 0.8); return; }
     // No spoken fallback here: the example word is printed under the correct answer,
     // so speaking it would give the answer away.
-    playPhoneme(ears.target);
+    if (playPhoneme(ears.target)) ears.round = audioRound;
     setTimeout(() => {
       if (!audioBroken) return;
       const n = $("#earNote");
@@ -1923,6 +1945,10 @@
   }
   function answerEar(sym, btn, host, opts) {
     if (ears.answered) return;
+    if (ears.qctx === "alone" && (audioBroken || ears.round < 0 || heardRound !== ears.round)) {
+      $("#earFb").textContent = "Play the full sound before answering. This attempt has not been scored.";
+      return;
+    }
     ears.answered = true;
     ears.picked = sym;
     const right = sym === ears.target;
@@ -2132,6 +2158,68 @@
   earControls();
   paintEarStats();
   openMode(MODES.indexOf(location.hash.slice(1)) >= 0 ? location.hash.slice(1) : "chart");
+
+  // SOUND_BACKUP_START
+  const keys = ["soundlab.v3", "soundlab.ears.v2", "soundlab.accent", "soundlab.keysound"];
+  const undoKey = "soundlab.undo.v1";
+  const currentStats = () => ({ right:state.right, total:state.total, best:state.best });
+  function soundSnapshot() {
+    return {app:"sound-lab",version:1,score:currentStats(),ears:ears.stats,accent,keySound};
+  }
+  function checkedBackup(raw) {
+    const d = JSON.parse(raw);
+    const record = x => x && typeof x === "object" && !Array.isArray(x);
+    const num = x => Number.isSafeInteger(x) && x >= 0;
+    const bucket = x => record(x) && Object.entries(x).every(([sym,pair]) =>
+      EAR_POOL.includes(sym) && Array.isArray(pair) && pair.length === 2 && pair.every(num));
+    if (!record(d) || d.app!=="sound-lab" || d.version!==1 || !record(d.score) ||
+        ![d.score.right,d.score.total,d.score.best].every(num) ||
+        d.score.best>d.score.right || d.score.right>d.score.total ||
+        !["gb","us"].includes(d.accent) || typeof d.keySound!=="boolean" ||
+        !record(d.ears) || !bucket(d.ears.alone) || !bucket(d.ears.word)) throw Error("Invalid Sound Lab backup");
+    return d;
+  }
+  function applyBackup(d) {
+    const old = keys.map(k=>localStorage.getItem(k));
+    const vals = [JSON.stringify(d.score),JSON.stringify(d.ears),d.accent,d.keySound?"on":"off"];
+    localStorage.setItem(undoKey,JSON.stringify(soundSnapshot()));
+    try {
+      keys.forEach((k,i)=>{
+        localStorage.setItem(k, vals[i]);
+        if (localStorage.getItem(k)!==vals[i]) throw Error("Storage verification failed");
+      });
+    } catch(e) {
+      keys.forEach((k,i)=>{
+        if (localStorage.getItem(k)===old[i]) return;
+        if (old[i]===null) localStorage.removeItem(k); else localStorage.setItem(k,old[i]);
+      });
+      throw e;
+    }
+  }
+  // SOUND_BACKUP_END
+  const fileStatus = $("#fileStatus");
+  function restoreSound(raw, undo=false) {
+    const d=checkedBackup(raw);
+    if (!confirm((undo?"Undo restore? ":"Replace progress? ")+"Attempts: "+state.total+" → "+d.score.total+
+      ". Accent and listening history will also be replaced.")) return;
+    applyBackup(d);
+    if (undo) localStorage.removeItem(undoKey);
+    location.reload();
+  }
+  window.soundFile=(raw,error)=>{
+    fileStatus.textContent=error || (raw ? "" : "Backup saved. Keep this file private.");
+    try { if(raw && !error) restoreSound(raw); }
+    catch { fileStatus.textContent="Cannot restore. Check the backup and free storage."; }
+  };
+  if (window.AndroidTTS && window.AndroidTTS.backup) {
+    $("#fileTools").hidden=false;
+    $("#saveProgress").onclick=()=>window.AndroidTTS.backup(JSON.stringify(soundSnapshot()));
+    $("#loadProgress").onclick=()=>window.AndroidTTS.backup("");
+    $("#undoProgress").onclick=()=>{
+      try { restoreSound(localStorage.getItem(undoKey),true); }
+      catch { fileStatus.textContent="No usable restore point."; }
+    };
+  }
 
   // The lookup panel opens on a worked example rather than an empty field.
   $("#lookInput").value = "comfortable";
